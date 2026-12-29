@@ -59,7 +59,7 @@ public class ApiController {
             @RequestBody OrderCreateDto dto,
             @RequestHeader(value="X-Telegram-User-Id", required = false) Long tgUserId
     ) {
-        var order = orderService.create(dto, null);
+        var order = orderService.create(dto, tgUserId);
         return ResponseEntity.ok(Map.of("id", order.getId(), "status", "ok"));
     }
 

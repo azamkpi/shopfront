@@ -3,20 +3,31 @@ package uz.azam.shopfront.bot;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Service;
+import org.telegram.telegrambots.meta.api.methods.AnswerCallbackQuery;
 import org.telegram.telegrambots.meta.api.methods.send.SendMessage;
+import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageReplyMarkup;
+import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.PhotoSize;
 import org.telegram.telegrambots.meta.api.objects.Update;
 import org.telegram.telegrambots.meta.api.objects.message.Message;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
+import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardRow;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
 import uz.azam.shopfront.domain.Shop;
 import uz.azam.shopfront.repo.ShopRepository;
-import uz.azam.shopfront.service.*;
+import uz.azam.shopfront.service.CaptionParser;
+import uz.azam.shopfront.service.MediaGroupBuffer;
+import uz.azam.shopfront.service.ProductService;
+import uz.azam.shopfront.service.ShopContext;
 import uz.azam.shopfront.util.MoneyUtils;
 
 import java.math.BigDecimal;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 
 @Service
 @RequiredArgsConstructor
@@ -29,12 +40,15 @@ public class UpdateHandler {
     private final MediaGroupBuffer mediaGroupBuffer;
     private final CaptionParser captionParser;
     private final ProductService productService;
-    private final CustomerService customerService;
+
+    private final Map<Long, Long> awaitingPrice = new ConcurrentHashMap<>();
 
     public void handle(Update update) {
-        if (!update.hasMessage()) {
+        if (update.hasCallbackQuery()) {
+            handleCallback(update.getCallbackQuery());
             return;
         }
+        if (!update.hasMessage()) return;
 
         Message message = update.getMessage();
 
@@ -45,6 +59,63 @@ public class UpdateHandler {
 
         if (message.hasText()) {
             handleText(message);
+        }
+    }
+
+    private void handleCallback(CallbackQuery cq) {
+        Long chatId = cq.getMessage().getChatId();
+
+        if (!isAdmin(chatId)) {
+            answerCallback(cq.getId(), "Ruxsat yo'q");
+            return;
+        }
+
+        String[] parts = cq.getData().split(":");
+        Long productId;
+        try {
+            productId = Long.parseLong(parts[1]);
+        } catch (Exception e) {
+            answerCallback(cq.getId(), "Noto'g'ri buyruq");
+            return;
+        }
+
+        try {
+            switch (parts[0]) {
+                case "stock" -> {
+                    boolean inStock = productService.toggleStock(productId);
+                    answerCallback(cq.getId(), inStock ? "Sotuvda ✅" : "Tugagan 🚫");
+                    editButtons(cq, productId, inStock, true);
+                }
+                case "hide" -> {
+                    productService.setActive(productId, false);
+                    answerCallback(cq.getId(), "Katalogdan olib tashlandi");
+                    editButtons(cq, productId, false, false);
+                }
+                case "show" -> {
+                    productService.setActive(productId, true);
+                    answerCallback(cq.getId(), "Katalogga qaytarildi");
+                    editButtons(cq, productId, true, true);
+                }
+                case "price" -> {
+                    awaitingPrice.put(chatId, productId);
+                    answerCallback(cq.getId(), "");
+                    send(chatId, "💰 Yangi narxni yozing (masalan: 120000 yoki 120 ming).\n"
+                            + "Bekor qilish uchun /cancel");
+                }
+                default -> answerCallback(cq.getId(), "Noma'lum buyruq");
+            }
+        } catch (Exception e) {
+            log.error("Callback xatosi: {}", cq.getData(), e);
+            answerCallback(cq.getId(), "Xatolik yuz berdi");
+        }
+    }
+
+    private void answerCallback(String id, String text) {
+        try {
+            telegramClient.execute(AnswerCallbackQuery.builder()
+                    .callbackQueryId(id).text(text).build());
+        } catch (TelegramApiException e) {
+            log.error("Callback javobi ketmadi", e);
         }
     }
 
@@ -94,15 +165,33 @@ public class UpdateHandler {
                     ? "Kelishiladi"
                     : (parsed.price() != null ? MoneyUtils.format(parsed.price()) : "Ko'rsatilmagan");
 
-            send(chatId, """
-                ✅ Qo'shildi
-                
-                📦 %s
-                💰 %s
-                🖼 %d ta rasm
-                🆔 %d
-                """.formatted(product.getName(), priceText,
-                    batch.getPhotos().size(), product.getId()));
+            String text = """
+                    ✅ Qo'shildi
+
+                    📦 %s
+                    💰 %s
+                    🖼 %d ta rasm
+                    """.formatted(product.getName(), priceText, batch.getPhotos().size());
+
+            try {
+                telegramClient.execute(SendMessage.builder()
+                        .chatId(chatId)
+                        .text(text)
+                        .replyMarkup(buildKeyboard(product.getId(), true, true))
+                        .build());
+            } catch (TelegramApiException e) {
+                log.error("Xabar yuborilmadi", e);
+            }
+
+            /*send(chatId, """
+                    ✅ Qo'shildi
+
+                    📦 %s
+                    💰 %s
+                    🖼 %d ta rasm
+                    🆔 %d
+                    """.formatted(product.getName(), priceText,
+                    batch.getPhotos().size(), product.getId()));*/
 
         } catch (Exception e) {
             log.error("Mahsulot saqlanmadi", e);
@@ -121,21 +210,59 @@ public class UpdateHandler {
 
         log.debug("Xabar: chatId={}, text={}", chatId, text);
 
+        if (text.equals("/cancel")) {
+            awaitingPrice.remove(chatId);
+            send(chatId, "Bekor qilindi.");
+            return;
+        }
+
+        Long pendingId = awaitingPrice.get(chatId);
+        if (pendingId != null) {
+            BigDecimal price = captionParser.parsePriceOnly(text);
+            if (price == null) {
+                send(chatId, "❌ Narxni tushunmadim. Masalan: 120000 yoki 120 ming\n/cancel");
+                return;
+            }
+            productService.updatePrice(pendingId, price);
+            awaitingPrice.remove(chatId);
+            send(chatId, "✅ Narx yangilandi: " + MoneyUtils.format(price));
+            return;
+        }
+
+        if (text.startsWith("/find ")) {
+            String q = text.substring(6).trim();
+            if (q.length() < 2) {
+                send(chatId, "Kamida 2 ta harf yozing. Masalan: /find феремон");
+                return;
+            }
+            sendProductList(chatId, productService.search(q, 10));
+            return;
+        }
+
         if (text.startsWith("/start")) {
             handleStart(chatId);
         } else if (text.equals("/admin")) {
             handleAdminClaim(chatId);
         } else if (text.equals("/help")) {
-            send(chatId, """
+            sendHelp(chatId);
+        } else if (text.equals("/list")) {
+            sendProductList(chatId, productService.recentProducts(10));
+        } else {
+            send(chatId, "Buyruqni tushunmadim, /help ni bosing.");
+        }
+    }
+
+    private void sendHelp(Long chatId) {
+        send(chatId, """
                 📝 Mahsulot qo'shish
-                
+
                 Rasm(lar)ni tashlang va izohga yozing:
-                
+
                 Dior Sauvage EDP 100ml
                 650000
                 #erkaklar
                 Original Fransiya, uzoq hidi bor
-                
+
                 Qoidalar:
                 • 1-qator — mahsulot nomi
                 • Raqamli qator — narx
@@ -143,8 +270,62 @@ public class UpdateHandler {
                 • #teg — kategoriya
                 • Qolgani — tavsif
                 """);
-        } else {
-            send(chatId, "Buyruqni tushunmadim, /helpni bosing.");
+    }
+
+    private void sendProductList(Long chatId, List<ProductService.ProductSummary> products) {
+        if (products.isEmpty()) {
+            send(chatId, "Mahsulot yo'q.");
+            return;
+        }
+
+        for (var p : products) {
+            String text = "📦 " + p.name()
+                    + "\n💰 " + MoneyUtils.format(p.price())
+                    + (p.active() ? "" : "\n🗑 Yashirilgan")
+                    + (p.inStock() ? "" : "\n🚫 Tugagan");
+
+            try {
+                telegramClient.execute(SendMessage.builder()
+                        .chatId(chatId).text(text)
+                        .replyMarkup(buildKeyboard(p.id(), p.inStock(), p.active()))
+                        .build());
+            } catch (TelegramApiException e) {
+                log.error("Ro'yxat yuborilmadi", e);
+            }
+        }
+    }
+
+    private InlineKeyboardMarkup buildKeyboard(Long productId, boolean inStock, boolean active) {
+        var stockBtn = InlineKeyboardButton.builder()
+                .text(inStock ? "🚫 Tugadi" : "✅ Bor")
+                .callbackData("stock:" + productId)
+                .build();
+
+        var priceBtn = InlineKeyboardButton.builder()
+                .text("💰 Narx")
+                .callbackData("price:" + productId)
+                .build();
+
+        var visBtn = InlineKeyboardButton.builder()
+                .text(active ? "🗑 Yashirish" : "↩️ Qaytarish")
+                .callbackData((active ? "hide:" : "show:") + productId)
+                .build();
+
+        return InlineKeyboardMarkup.builder()
+                .keyboardRow(new InlineKeyboardRow(stockBtn, priceBtn))
+                .keyboardRow(new InlineKeyboardRow(visBtn))
+                .build();
+    }
+
+    private void editButtons(CallbackQuery cq, Long productId, boolean inStock, boolean active) {
+        try {
+            telegramClient.execute(EditMessageReplyMarkup.builder()
+                    .chatId(cq.getMessage().getChatId())
+                    .messageId(cq.getMessage().getMessageId())
+                    .replyMarkup(buildKeyboard(productId, inStock, active))
+                    .build());
+        } catch (TelegramApiException e) {
+            log.error("Tugmalar yangilanmadi", e);
         }
     }
 

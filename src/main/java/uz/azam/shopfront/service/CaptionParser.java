@@ -60,9 +60,9 @@ public class CaptionParser {
                 continue;
             }
 
-            BigDecimal parsed = tryParsePrice(line);
-            if (parsed != null && price == null) {
-                price = parsed;
+            BigDecimal plain = tryPlainNumber(line);
+            if (plain != null && price == null) {
+                price = plain;
                 continue;
             }
 
@@ -93,7 +93,7 @@ public class CaptionParser {
     /**
      * Faqat raqamdan iborat qator: 650000 / 650 000 / 650,000 so'm
      */
-    private BigDecimal tryParsePrice(String line) {
+    private BigDecimal tryPlainNumber(String line) {
         String cleaned = line.replaceAll("[\\s ,]", "")
                 .replaceAll("(?i)(so'm|som|sum|uzs|сум|сўм)", "");
         return cleaned.matches("\\d{3,12}") ? new BigDecimal(cleaned) : null;
@@ -125,5 +125,12 @@ public class CaptionParser {
         }
 
         return new PriceHit(v.setScale(0, RoundingMode.HALF_UP), m.start());
+    }
+
+    public BigDecimal parsePriceOnly(String text) {
+        BigDecimal plain = tryPlainNumber(text);
+        if (plain != null) return plain;
+        PriceHit hit = findPrice(text);
+        return hit != null ? hit.value() : null;
     }
 }

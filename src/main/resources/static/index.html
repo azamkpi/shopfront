@@ -673,7 +673,8 @@
     document.getElementById('cartbar').onclick = () => {
         if (cart.length === 0) return;
         renderCartList();
-        document.getElementById('sheetTitle').textContent = 'Buyurtma (' + cartCount() + ' ta)';
+        document.getElementById('sheetTitle').textContent =
+            'Buyurtma (' + cart.length + ' xil, ' + cartCount() + ' dona)';
         openSheet();
     };
 
