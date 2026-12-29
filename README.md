@@ -51,6 +51,31 @@ The app connects to PostgreSQL at `localhost:5432`. On first startup, Flyway app
 
 Never commit real bot tokens, database passwords, or other credentials. Supply them through environment variables on the development machine and server.
 
+## Deploy to Railway
+
+Railway can detect this Maven/Spring Boot project and build it with Railpack. The app reads Railway's injected `PORT` value and uses `8080` as the local default. Railway's PostgreSQL service is private by default; connect to it through Railway reference variables rather than a public database URL.
+
+1. Push the project to GitHub and create a Railway project from the `shopfront` repository.
+2. Add a PostgreSQL service to the same Railway environment. If you use a different service name, replace `Postgres` below with that exact name.
+3. In the Spring Boot service's Variables tab, add these variables:
+
+```text
+DB_HOST=${{Postgres.PGHOST}}
+DB_PORT=${{Postgres.PGPORT}}
+DB_NAME=${{Postgres.PGDATABASE}}
+DB_USER=${{Postgres.PGUSER}}
+DB_PASS=${{Postgres.PGPASSWORD}}
+BOT_TOKEN=your-telegram-bot-token
+BOT_USERNAME=your_bot_username
+BOT_WEBAPP_URL=https://${{RAILWAY_PUBLIC_DOMAIN}}
+SHOP_SLUG=aroma
+```
+
+4. Generate a public domain for the Spring Boot service. Railway supplies `RAILWAY_PUBLIC_DOMAIN`; the `BOT_WEBAPP_URL` reference above turns it into the HTTPS URL used by the bot's `/start` button.
+5. Deploy the service. On the first successful start, Flyway creates the schema and seeds the example shop.
+
+Do not commit bot or database credentials. Keep the Spring Boot service running so its Telegram long-polling bot can receive updates. In the service's deployment settings, enable automatic deploys for the GitHub branch you use, or deploy each pushed commit manually.
+
 ## Telegram bot commands
 
 - `/start` — show the shop greeting.
