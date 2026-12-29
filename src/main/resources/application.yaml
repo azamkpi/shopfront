@@ -28,6 +28,7 @@ server:
 app:
   shop-slug: ${SHOP_SLUG:aroma}
   bot:
+    web-app-url: ${BOT_WEBAPP_URL:}
     token: ${BOT_TOKEN}
     username: ${BOT_USERNAME}
 

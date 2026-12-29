@@ -13,5 +13,6 @@ public class BotProperties {
 
     private String token;
     private String username;
+    private String webAppUrl;
 
 }

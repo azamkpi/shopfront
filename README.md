@@ -41,6 +41,7 @@ $env:DB_NAME = "shopfront"
 $env:DB_USER = "postgres"
 $env:DB_PASS = "your-local-database-password"
 $env:BOT_TOKEN = "your-telegram-bot-token"
+$env:BOT_WEBAPP_URL = "https://your-domain.example"
 $env:BOT_USERNAME = "your_bot_username"
 $env:SHOP_SLUG = "aroma"
 .\mvnw.cmd spring-boot:run
@@ -81,6 +82,6 @@ Use `kelishiladi` as the price text when the price should be agreed with the cus
 
 The application can run on a Hetzner VPS with Java 21 and PostgreSQL. Configure the same environment variables used locally and place the app behind an HTTPS reverse proxy for Telegram Mini App use.
 
-The repository does not currently include a Docker Compose or systemd deployment setup. Also, the bot `/start` command currently sends a text greeting; it still needs an HTTPS Mini App launch button and the deployed Mini App URL before customers can open the storefront directly from the bot.
+The repository does not currently include a Docker Compose or systemd deployment setup. Set `BOT_WEBAPP_URL` to the public HTTPS URL of the app so `/start` can show the Mini App launch button. If the variable is blank, the bot replies that the catalog link is not configured.
 
 For an initial deployment, set the intended administrator chat before sharing the bot. The current `/admin` command lets the first chat to claim an unconfigured shop become its administrator.

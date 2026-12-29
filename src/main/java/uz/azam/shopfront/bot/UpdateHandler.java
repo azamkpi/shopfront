@@ -9,12 +9,14 @@ import org.telegram.telegrambots.meta.api.methods.updatingmessages.EditMessageRe
 import org.telegram.telegrambots.meta.api.objects.CallbackQuery;
 import org.telegram.telegrambots.meta.api.objects.PhotoSize;
 import org.telegram.telegrambots.meta.api.objects.Update;
+import org.telegram.telegrambots.meta.api.objects.webapp.WebAppInfo;
 import org.telegram.telegrambots.meta.api.objects.message.Message;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.InlineKeyboardMarkup;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardButton;
 import org.telegram.telegrambots.meta.api.objects.replykeyboard.buttons.InlineKeyboardRow;
 import org.telegram.telegrambots.meta.exceptions.TelegramApiException;
 import org.telegram.telegrambots.meta.generics.TelegramClient;
+import uz.azam.shopfront.config.BotProperties;
 import uz.azam.shopfront.domain.Shop;
 import uz.azam.shopfront.repo.ShopRepository;
 import uz.azam.shopfront.service.CaptionParser;
@@ -35,6 +37,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class UpdateHandler {
 
     private final TelegramClient telegramClient;
+    private final BotProperties botProperties;
     private final ShopContext shopContext;
     private final ShopRepository shopRepository;
     private final MediaGroupBuffer mediaGroupBuffer;
@@ -334,9 +337,36 @@ public class UpdateHandler {
         String welcome = shop.getWelcomeText() != null
                 ? shop.getWelcomeText()
                 : "Xush kelibsiz!";
+        String text = "🛍 " + shop.getTitle() + "\n\n" + welcome;
 
-        send(chatId, "🛍 " + shop.getTitle() + "\n\n" + welcome
-                + "\n\nKatalog tez orada shu yerda ochiladi.");
+        String webAppUrl = botProperties.getWebAppUrl();
+        if (webAppUrl == null || webAppUrl.isBlank()) {
+            send(chatId, text + "\n\nKatalog linki hozircha sozlanmagan.");
+            return;
+        }
+        if (!webAppUrl.startsWith("https://")) {
+            log.error("BOT_WEBAPP_URL HTTPS URL bo'lishi kerak");
+            send(chatId, text + "\n\nKatalog linki noto'g'ri sozlangan.");
+            return;
+        }
+
+        var openButton = InlineKeyboardButton.builder()
+                .text("🛍 Katalogni ochish")
+                .webApp(WebAppInfo.builder().url(webAppUrl).build())
+                .build();
+        var keyboard = InlineKeyboardMarkup.builder()
+                .keyboardRow(new InlineKeyboardRow(openButton))
+                .build();
+
+        try {
+            telegramClient.execute(SendMessage.builder()
+                    .chatId(chatId)
+                    .text(text)
+                    .replyMarkup(keyboard)
+                    .build());
+        } catch (TelegramApiException e) {
+            log.error("Mini App tugmasi yuborilmadi", e);
+        }
     }
 
     private void handleAdminClaim(Long chatId) {
